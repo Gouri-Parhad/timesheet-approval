@@ -90,6 +90,66 @@ def list_timesheets():
         ).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
+@app.route("/api/timesheets", methods=["POST"])
+def submit_timesheet():
+    user = current_user()
+    if user is None:
+        return jsonify({"error": "Not logged in"}), 401
+    if user["role"] != "employee":
+        return jsonify({"error": "Only employees can submit timesheets"}), 403
+
+    data = request.get_json(silent=True) or {}
+    week_start = data.get("week_start")
+    hours = data.get("hours")
+
+    # 1. Week date check
+    if not week_start:
+        return jsonify({"error": "Week start date is required"}), 400
+    try:
+        datetime.strptime(week_start, "%Y-%m-%d")
+    except (ValueError, TypeError):
+        return jsonify(
+            {"error": "Week start must be a valid date (YYYY-MM-DD)"}
+        ), 400
+
+    # 2. Hours check
+    try:
+        if isinstance(hours, bool):
+            raise ValueError
+        hours = float(hours)
+    except (ValueError, TypeError):
+        return jsonify({"error": "Hours must be a number"}), 400
+    if not (0 < hours <= 60):
+        return jsonify(
+            {"error": "Hours must be more than 0 and at most 60"}
+        ), 400
+
+    conn = get_db()
+
+    # 3. Duplicate check
+    existing = conn.execute(
+        "SELECT id FROM timesheets WHERE user_id = ? AND week_start = ?",
+        (user["id"], week_start),
+    ).fetchone()
+    if existing:
+        conn.close()
+        return jsonify(
+            {"error": "You already submitted a timesheet for this week"}
+        ), 409
+
+    # 4. Save
+    cur = conn.execute(
+        "INSERT INTO timesheets (user_id, week_start, hours) VALUES (?, ?, ?)",
+        (user["id"], week_start, hours),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+
+    return jsonify(
+        {"id": new_id, "week_start": week_start, "hours": hours,
+         "status": "Pending"}
+    ), 201
 
 
 # TEMPORARY: sirf browser mein test karne ke liye. HTML login page
