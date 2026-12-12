@@ -40,10 +40,10 @@ Table timesheets: id, user_id, week_start, hours, status, comment
 - POST /timesheets/<id>/reject  -> reject karna
 
 ## 7. Fake Seed Data
-## 7. Fake Seed Data
 Manager: Meera Rao
 Employees: Arjun Mehta, Sana Khan, Rohan Patil, Kavya Nair
-Sample timesheets: 4-5 records (kuch Pending, ek Approved, ek Rejected)
+Sample timesheets: 5 records (3 Pending, 1 Approved, 1 Rejected)
+Setup: python init_db.py se tables aur fake data ban jata hai
 
 ## 8. Tools
 Flask, SQLite, HTML/CSS/JS, Git, VS Code
