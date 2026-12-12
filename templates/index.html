@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Timesheet Approval</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, sans-serif;
+      background: #f3f5f9;
+      margin: 0;
+      color: #1f2933;
+    }
+    .container { max-width: 900px; margin: 0 auto; padding: 20px; }
+    h1 { color: #1d4e89; }
+    h2 { margin-top: 0; font-size: 18px; }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    }
+    .topbar { display: flex; justify-content: space-between; align-items: center; }
+    label { display: block; margin-bottom: 12px; font-size: 14px; }
+    input, select {
+      display: block;
+      margin-top: 4px;
+      padding: 8px;
+      font-size: 14px;
+      border: 1px solid #c3ccd6;
+      border-radius: 4px;
+      width: 100%;
+      max-width: 280px;
+    }
+    button {
+      padding: 8px 14px;
+      font-size: 14px;
+      border: none;
+      border-radius: 4px;
+      background: #1d4e89;
+      color: #fff;
+      cursor: pointer;
+    }
+    button.secondary { background: #6b7785; }
+    button.approve { background: #2e8b57; }
+    button.reject { background: #c0392b; }
+    .error { color: #c0392b; min-height: 18px; margin: 8px 0 0; }
+    .success { color: #2e8b57; min-height: 18px; margin: 8px 0 0; }
+    .muted { color: #6b7785; }
+    .hidden { display: none; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e4e7eb; }
+    th { background: #e8eef6; }
+    td input { max-width: 160px; display: inline-block; margin: 0 6px 4px 0; }
+    .badge { padding: 2px 8px; border-radius: 10px; font-size: 12px; color: #fff; }
+    .badge.pending { background: #d98e04; }
+    .badge.approved { background: #2e8b57; }
+    .badge.rejected { background: #c0392b; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>Timesheet Approval</h1>
+
+  <!-- Screen 1: user select -->
+  <section id="login-view" class="card hidden">
+    <h2>Select user</h2>
+    <label>User
+      <select id="user-select"></select>
+    </label>
+    <button id="login-btn">Continue</button>
+    <p id="login-error" class="error"></p>
+  </section>
+
+  <!-- Screen 2 and 3: employee / manager -->
+  <section id="app-view" class="hidden">
+    <div class="card topbar">
+      <span id="welcome"></span>
+      <button id="logout-btn" class="secondary">Logout</button>
+    </div>
+
+    <div id="employee-form" class="card hidden">
+      <h2>Submit weekly hours</h2>
+      <label>Week start date
+        <input type="date" id="week-start">
+      </label>
+      <label>Hours
+        <input type="number" id="hours" step="0.5" min="0" max="60">
+      </label>
+      <button id="submit-btn">Submit</button>
+      <p id="form-error" class="error"></p>
+      <p id="form-success" class="success"></p>
+    </div>
+
+    <div class="card">
+      <h2 id="list-title">Timesheets</h2>
+      <p id="list-error" class="error"></p>
+      <p id="empty" class="muted hidden">No timesheets yet</p>
+      <div class="table-wrap">
+        <table id="ts-table" class="hidden">
+          <thead id="ts-head"></thead>
+          <tbody id="ts-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let me = null;
+
+  async function api(path, options = {}) {
+    const opts = { headers: { "Content-Type": "application/json" }, ...options };
+    const res = await fetch(path, opts);
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* khali response */ }
+    return { ok: res.ok, status: res.status, data: data };
+  }
+
+  function cell(text) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    return td;
+  }
+
+  /* ---------- screens ---------- */
+  async function showLogin() {
+    $("app-view").classList.add("hidden");
+    $("login-view").classList.remove("hidden");
+    $("login-error").textContent = "";
+    const r = await api("/api/users");
+    const sel = $("user-select");
+    sel.innerHTML = "";
+    (r.data || []).forEach((u) => {
+      const opt = document.createElement("option");
+      opt.value = u.id;
+      opt.textContent = u.name + " (" + u.role + ")";
+      sel.appendChild(opt);
+    });
+  }
+
+  function showApp() {
+    $("login-view").classList.add("hidden");
+    $("app-view").classList.remove("hidden");
+    $("welcome").textContent = "Welcome, " + me.name + " (" + me.role + ")";
+    $("employee-form").classList.toggle("hidden", me.role !== "employee");
+    $("list-title").textContent =
+      me.role === "manager" ? "All timesheets" : "My timesheets";
+    $("list-error").textContent = "";
+    loadTimesheets();
+  }
+
+  /* ---------- list ---------- */
+  async function loadTimesheets() {
+    const r = await api("/api/timesheets");
+    if (r.status === 401) { me = null; showLogin(); return; }
+    renderTable(r.data);
+  }
+
+  function renderTable(rows) {
+    const head = $("ts-head");
+    const body = $("ts-body");
+    head.innerHTML = "";
+    body.innerHTML = "";
+
+    if (!rows.length) {
+      $("ts-table").classList.add("hidden");
+      $("empty").classList.remove("hidden");
+      return;
+    }
+    $("empty").classList.add("hidden");
+    $("ts-table").classList.remove("hidden");
+
+    const isManager = me.role === "manager";
+    const cols = ["Employee", "Week start", "Hours", "Status", "Comment"];
+    if (isManager) cols.push("Action");
+
+    const headRow = document.createElement("tr");
+    cols.forEach((c) => {
+      const th = document.createElement("th");
+      th.textContent = c;
+      headRow.appendChild(th);
+    });
+    head.appendChild(headRow);
+
+    rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      tr.appendChild(cell(row.name));
+      tr.appendChild(cell(row.week_start));
+      tr.appendChild(cell(row.hours));
+
+      const statusTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + row.status.toLowerCase();
+      badge.textContent = row.status;
+      statusTd.appendChild(badge);
+      tr.appendChild(statusTd);
+
+      tr.appendChild(cell(row.comment || ""));
+
+      if (isManager) {
+        const actionTd = document.createElement("td");
+        if (row.status === "Pending") {
+          const input = document.createElement("input");
+          input.type = "text";
+          input.placeholder = "Comment (optional)";
+          input.maxLength = 200;
+
+          const approveBtn = document.createElement("button");
+          approveBtn.className = "approve";
+          approveBtn.textContent = "Approve";
+          approveBtn.onclick = () => review(row.id, "approve", input.value);
+
+          const rejectBtn = document.createElement("button");
+          rejectBtn.className = "reject";
+          rejectBtn.textContent = "Reject";
+          rejectBtn.onclick = () => review(row.id, "reject", input.value);
+
+          actionTd.appendChild(input);
+          actionTd.appendChild(approveBtn);
+          actionTd.appendChild(document.createTextNode(" "));
+          actionTd.appendChild(rejectBtn);
+        } else {
+          actionTd.textContent = "-";
+        }
+        tr.appendChild(actionTd);
+      }
+      body.appendChild(tr);
+    });
+  }
+
+  /* ---------- manager: approve / reject ---------- */
+  async function review(id, action, comment) {
+    $("list-error").textContent = "";
+    const r = await api("/api/timesheets/" + id + "/" + action, {
+      method: "POST",
+      body: JSON.stringify({ comment: comment.trim() }),
+    });
+    if (!r.ok) {
+      $("list-error").textContent = r.data.error || "Action failed";
+    }
+    loadTimesheets();
+  }
+
+  /* ---------- employee: submit ---------- */
+  function formError(msg) {
+    $("form-error").textContent = msg;
+    $("form-success").textContent = "";
+  }
+
+  $("submit-btn").onclick = async () => {
+    $("form-error").textContent = "";
+    $("form-success").textContent = "";
+
+    const week = $("week-start").value;
+    const hoursRaw = $("hours").value;
+
+    // frontend validation
+    if (!week) { formError("Week start date is required"); return; }
+    const hours = Number(hoursRaw);
+    if (hoursRaw === "" || Number.isNaN(hours)) {
+      formError("Hours must be a number");
+      return;
+    }
+    if (hours <= 0 || hours > 60) {
+      formError("Hours must be more than 0 and at most 60");
+      return;
+    }
+
+    // backend bhi dobara check karega
+    const r = await api("/api/timesheets", {
+      method: "POST",
+      body: JSON.stringify({ week_start: week, hours: hours }),
+    });
+    if (!r.ok) { formError(r.data.error || "Could not submit"); return; }
+
+    $("form-success").textContent = "Timesheet submitted (Pending)";
+    $("week-start").value = "";
+    $("hours").value = "";
+    loadTimesheets();
+  };
+
+  /* ---------- login / logout ---------- */
+  $("login-btn").onclick = async () => {
+    $("login-error").textContent = "";
+    const r = await api("/api/login", {
+      method: "POST",
+      body: JSON.stringify({ user_id: Number($("user-select").value) }),
+    });
+    if (!r.ok) {
+      $("login-error").textContent = r.data.error || "Login failed";
+      return;
+    }
+    me = r.data;
+    showApp();
+  };
+
+  $("logout-btn").onclick = async () => {
+    await api("/api/logout", { method: "POST" });
+    me = null;
+    showLogin();
+  };
+
+  /* ---------- page load: refresh par login yaad rakhna ---------- */
+  (async function init() {
+    const r = await api("/api/me");
+    if (r.ok) { me = r.data; showApp(); } else { showLogin(); }
+  })();
+</script>
+</body>
+</html>

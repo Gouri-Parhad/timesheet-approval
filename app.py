@@ -1,8 +1,10 @@
-from flask import Flask, jsonify, request, session
 import sqlite3
+from datetime import datetime
+
+from flask import Flask, jsonify, render_template, request, session
 
 app = Flask(__name__)
-app.secret_key = "dev-only-secret-key"
+app.secret_key = "dev-only-secret-key"  # sirf development ke liye
 DB = "timesheet.db"
 
 
@@ -12,18 +14,6 @@ def get_db():
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
-
-@app.route("/")
-def home():
-    return "Timesheet Approval app is running"
-
-
-@app.route("/api/users")
-def list_users():
-    conn = get_db()
-    rows = conn.execute("SELECT id, name, role FROM users").fetchall()
-    conn.close()
-    return jsonify([dict(r) for r in rows])
 
 def current_user():
     user_id = session.get("user_id")
@@ -35,6 +25,19 @@ def current_user():
     ).fetchone()
     conn.close()
     return user
+
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+
+@app.route("/api/users")
+def list_users():
+    conn = get_db()
+    rows = conn.execute("SELECT id, name, role FROM users").fetchall()
+    conn.close()
+    return jsonify([dict(r) for r in rows])
 
 
 @app.route("/api/login", methods=["POST"])
@@ -90,6 +93,8 @@ def list_timesheets():
         ).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
+
+
 @app.route("/api/timesheets", methods=["POST"])
 def submit_timesheet():
     user = current_user()
@@ -152,18 +157,60 @@ def submit_timesheet():
     ), 201
 
 
-# TEMPORARY: sirf browser mein test karne ke liye. HTML login page
-# banne ke baad ise DELETE kar dena.
-@app.route("/dev-login/<int:user_id>")
-def dev_login(user_id):
-    conn = get_db()
-    user = conn.execute(
-        "SELECT id, name, role FROM users WHERE id = ?", (user_id,)
-    ).fetchone()
-    conn.close()
+def review_timesheet(timesheet_id, new_status):
+    user = current_user()
     if user is None:
-        return jsonify({"error": "Invalid user"}), 400
-    session["user_id"] = user["id"]
-    return jsonify(dict(user))
+        return jsonify({"error": "Not logged in"}), 401
+    if user["role"] != "manager":
+        return jsonify(
+            {"error": "Only managers can approve or reject timesheets"}
+        ), 403
+
+    data = request.get_json(silent=True) or {}
+    comment = data.get("comment")
+    if comment is not None:
+        if not isinstance(comment, str):
+            return jsonify({"error": "Comment must be text"}), 400
+        comment = comment.strip() or None
+        if comment and len(comment) > 200:
+            return jsonify(
+                {"error": "Comment must be 200 characters or less"}
+            ), 400
+
+    conn = get_db()
+    ts = conn.execute(
+        "SELECT id, status FROM timesheets WHERE id = ?", (timesheet_id,)
+    ).fetchone()
+    if ts is None:
+        conn.close()
+        return jsonify({"error": "Timesheet not found"}), 404
+    if ts["status"] != "Pending":
+        conn.close()
+        return jsonify(
+            {"error": "Only pending timesheets can be reviewed"}
+        ), 409
+
+    conn.execute(
+        "UPDATE timesheets SET status = ?, comment = ? "
+        "WHERE id = ? AND status = 'Pending'",
+        (new_status, comment, timesheet_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify(
+        {"id": timesheet_id, "status": new_status, "comment": comment}
+    )
+
+
+@app.route("/api/timesheets/<int:timesheet_id>/approve", methods=["POST"])
+def approve_timesheet(timesheet_id):
+    return review_timesheet(timesheet_id, "Approved")
+
+
+@app.route("/api/timesheets/<int:timesheet_id>/reject", methods=["POST"])
+def reject_timesheet(timesheet_id):
+    return review_timesheet(timesheet_id, "Rejected")
+
+
 if __name__ == "__main__":
     app.run(debug=True)
