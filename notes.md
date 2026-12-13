@@ -1,49 +1,106 @@
 # Timesheet Approval: Implementation Notes
 
-## 1. Problem
-Ek fictional company ke liye weekly timesheet approval prototype.
-Employee hours submit karta hai, manager approve ya reject karta hai.
+## 1. Problem and scope
 
-## 2. Roles
-- Employee: apni timesheet submit karta hai aur sirf apni list dekhta hai
-- Manager: sabki timesheets dekhta hai, approve ya reject karta hai
+A fictional client needs a standalone timesheet approval prototype for a simulated environment. Employees submit weekly hours and a manager approves or rejects them. No real company integration is required, and all data is synthetic.
 
-## 3. User Journey
-Employee:
-1. Employee select/login karta hai
-2. Week ki date aur hours bharta hai
-3. Submit dabata hai, status "Pending" ban jata hai
-4. Apni list mein status dekhta hai
+## 2. Approach
 
-Manager:
-1. Manager select/login karta hai
-2. Pending timesheets ki list dekhta hai
-3. Approve ya Reject dabata hai (comment optional)
-4. Status "Approved" ya "Rejected" ho jata hai
+I built a narrow end-to-end application: a usable screen, one core business operation (submit, then approve or reject), and persistent records.
 
-## 4. Data Fields
-Table users: id, name, role
-Table timesheets: id, user_id, week_start, hours, status, comment
+- Backend: Flask (Python) exposing a JSON API
+- Database: SQLite (`timesheet.db`), created by `init_db.py`
+- Frontend: a single HTML page with CSS and JavaScript, served by Flask
+- Tools: VS Code, Git and GitHub, PythonAnywhere for hosting
 
-## 5. Validation Rules
-- week_start zaroori hai
-- hours number ho, 0 se zyada aur 60 ya usse kam(weekly limit)
-- ek employee ek week ke liye sirf ek timesheet de sakta hai
-- sirf manager approve/reject kar sakta hai
-- sirf Pending timesheet hi approve/reject ho sakti hai
-(Ye checks frontend aur backend dono mein honge)
+The work followed the three-day plan: Day 1 for the user journey, data fields and seed data; Day 2 for the API, UI and persistence; Day 3 for testing, fixes, documentation and deployment.
 
-## 6. API List
-- GET  /timesheets          -> list dekhna
-- POST /timesheets          -> naya timesheet submit karna
-- POST /timesheets/<id>/approve -> approve karna
-- POST /timesheets/<id>/reject  -> reject karna
+## 3. Roles and user journey
 
-## 7. Fake Seed Data
-Manager: Meera Rao
-Employees: Arjun Mehta, Sana Khan, Rohan Patil, Kavya Nair
-Sample timesheets: 5 records (3 Pending, 1 Approved, 1 Rejected)
-Setup: python init_db.py se tables aur fake data ban jata hai
+**Employee**
+1. Selects a user from the dropdown on the first screen
+2. Enters a week start date and hours, then submits
+3. The timesheet is saved with status Pending
+4. Sees only their own timesheets and their statuses
 
-## 8. Tools
-Flask, SQLite, HTML/CSS/JS, Git, VS Code
+**Manager**
+1. Selects the manager user
+2. Sees all timesheets
+3. Approves or rejects a Pending timesheet, with an optional comment
+4. The status changes to Approved or Rejected and the row is locked
+
+## 4. Data model
+
+Two tables linked by a foreign key (`timesheets.user_id` references `users.id`).
+
+| Table | Fields |
+|---|---|
+| users | id, name, role (employee or manager) |
+| timesheets | id, user_id, week_start, hours, status, comment |
+
+Database constraints add a second layer of safety: hours must be more than 0 and at most 60, status must be Pending, Approved or Rejected (default Pending), and each user can have only one timesheet per week.
+
+## 5. Validation
+
+Validation runs in the browser and again in the API, because the API can be called directly without the form.
+
+- Week start date is required and must be a valid date (YYYY-MM-DD)
+- Hours must be a number, more than 0 and at most 60
+- Duplicate week for the same employee is rejected (409)
+- Comment is optional and limited to 200 characters
+- Only managers can approve or reject (403 otherwise)
+- Only Pending timesheets can be reviewed (409 otherwise)
+- Requests without a session return 401
+
+## 6. API
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /api/users | List users for the login dropdown |
+| POST | /api/login | Start a session with a user id |
+| POST | /api/logout | End the session |
+| GET | /api/me | Current user |
+| GET | /api/timesheets | Employee: own rows. Manager: all rows |
+| POST | /api/timesheets | Submit a timesheet (employee only) |
+| POST | /api/timesheets/<id>/approve | Approve (manager only) |
+| POST | /api/timesheets/<id>/reject | Reject (manager only) |
+
+All SQL uses parameter placeholders (`?`) instead of string concatenation, and the frontend inserts data as text, not HTML.
+
+## 7. Key features
+
+- Complete workflow from UI to storage
+- Role-based access with a server-side session
+- Validation on both sides
+- Persistent records: a page refresh or server restart keeps the data
+- Empty state ("No timesheets yet")
+- Idempotent seed script (running `init_db.py` twice does not duplicate data)
+- Live deployment on PythonAnywhere
+
+## 8. Fake data
+
+Manager: Meera Rao. Employees: Arjun Mehta, Sana Khan, Rohan Patil, Kavya Nair. The seed data contains 5 sample timesheets (3 Pending, 1 Approved, 1 Rejected). There are no real credentials or personal data in the repository.
+
+## 9. Testing
+
+- Empty form, hours of 0, negative hours, hours above 60 and non-numeric hours are rejected in the UI
+- The same invalid inputs sent directly to the API are also rejected
+- A duplicate week for the same employee is rejected
+- An employee calling the approve endpoint receives 403
+- Approved and Rejected timesheets cannot be reviewed again
+- Employees see only their own rows; the manager sees all rows
+- Records survive a page refresh and a server restart
+- The empty state appears when there are no timesheets
+
+## 10. Setup and deployment
+
+Run locally: create a virtual environment, `pip install flask`, run `python init_db.py`, then `python app.py` and open http://127.0.0.1:5000. Full steps are in `README.md`.
+
+Live demo: https://catlover.pythonanywhere.com (Flask app on PythonAnywhere using the same SQLite database approach).
+
+## 11. Limitations
+
+- Login is a dropdown of fake users with no passwords (acceptable for this prototype)
+- The Flask secret key is for development only
+- The reviewing manager's name is not stored
+- SQLite suits a prototype; a larger system would need a server database
