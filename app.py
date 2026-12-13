@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from datetime import datetime
 
@@ -5,7 +6,7 @@ from flask import Flask, jsonify, render_template, request, session
 
 app = Flask(__name__)
 app.secret_key = "dev-only-secret-key"  # sirf development ke liye
-DB = "timesheet.db"
+DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "timesheet.db")
 
 
 def get_db():
